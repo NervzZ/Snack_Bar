@@ -17,7 +17,9 @@ The game does not allow addons to change buttons in combat. If you loot better f
 Type `/snack` to choose:
 
 - which slots are shown
+- a key for each slot
 - healthstones as health potions
+- use stealth first (Stealth when you eat or drink)
 - potions on their own bar, or attached to the food and water bar in a line or a square
 - horizontal or vertical
 - size, gap and position, with numbers you can type
@@ -26,9 +28,13 @@ Type `/snack` to choose:
 
 To move a bar, bring the mouse close to it and drag the small tab that appears.
 
+To give a slot a key, click the box under it and press a key, or mouse button 3, 4 or 5, with Shift, Ctrl or Alt if you like. Escape cancels and right-click clears it. While Snack Bar is loaded, the key is used for the slot instead of anything else the game has on that key.
+
 Settings are saved per character. Items are recognized in every client language; the options window is in English.
 
 Healthstones can count as health potions (an option), ranked by how much they heal. They have their own cooldown, so a click never uses a healthstone and a potion together. Mana gems and bandages are not included.
+
+With **Use stealth first**, a click on food or water also casts Stealth when you know it and it is ready. The food or drink is used first and Stealth right after, because using an item ends Stealth, while Stealth can be cast during a meal.
 
 ## Development
 

@@ -7,6 +7,7 @@ local BUTTON_NAMES = { food = "Snack_BarFood", water = "Snack_BarWater", health 
 local PLACEHOLDER_ITEMS = { food = 4540, water = 159, health = 118, mana = 2455 }
 
 local bars, slots = {}, {}
+local bindingOwner -- holds the keys of the slots
 
 -- Slots ---------------------------------------------------------------------
 
@@ -57,6 +58,10 @@ local function CreateSlot(bar, kind)
 	overlay:SetFrameLevel(slot.cooldown:GetFrameLevel() + 1)
 	slot.count = overlay:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
 	slot.count:SetPoint("BOTTOMRIGHT", -2, 2)
+	slot.hotkey = overlay:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmallGray")
+	slot.hotkey:SetPoint("TOPLEFT", 2, -2)
+	slot.hotkey:SetPoint("TOPRIGHT", -2, -2)
+	slot.hotkey:SetJustifyH("RIGHT")
 	return slot
 end
 
@@ -81,28 +86,32 @@ local function GetChain(slot)
 	return chain
 end
 
-local function SetAction(slot)
+local function SetAction(slot, stealth)
 	slot.chain = GetChain(slot)
-	if #slot.chain == 0 then
+	local lines = {}
+	for index, entry in ipairs(slot.chain) do
+		lines[index] = "/use item:" .. entry.itemID
+	end
+	-- Food first: using an item ends Stealth, while Stealth can be cast during the meal.
+	if stealth and not slot.isPotion and #lines > 0 then
+		lines[#lines + 1] = "/cast !" .. stealth
+	end
+	if #lines == 0 then
 		slot:SetAttribute("*type1", nil)
-	elseif #slot.chain == 1 then
+	elseif #lines == 1 then
 		slot:SetAttribute("item", "item:" .. slot.chain[1].itemID)
 		slot:SetAttribute("*type1", "item")
 	else
-		local lines = {}
-		for index, entry in ipairs(slot.chain) do
-			lines[index] = "/use item:" .. entry.itemID
-		end
 		slot:SetAttribute("macrotext", table.concat(lines, "\n"))
 		slot:SetAttribute("*type1", "macro")
 	end
 end
 
--- Out of combat only.
-function ns.ApplyLists(lists)
+-- Out of combat only. stealth: the name of Stealth for the food and water buttons to cast, or nil.
+function ns.ApplyLists(lists, stealth)
 	for _, slot in ipairs(slots) do
 		slot.list = lists[slot.kind]
-		SetAction(slot)
+		SetAction(slot, stealth)
 		slot:SetShown(slot.enabled and (slot.list[1] ~= nil or ns.optionsOpen or false))
 	end
 end
@@ -263,6 +272,7 @@ function ns.CreateBars()
 		bar.lip = CreateLip(bar)
 		bars[index] = bar
 	end
+	bindingOwner = CreateFrame("Frame")
 end
 
 -- Puts every slot on its own bar, or all of them on the first bar when the potions are attached.
@@ -299,6 +309,8 @@ local function LayoutSlots(bar, size, gap)
 			slot:SetPoint("TOPLEFT", vertical and across or along, vertical and -along or -across)
 			local font, _, flags = slot.count:GetFont()
 			slot.count:SetFont(font, math.max(9, math.floor(size * 0.36)), flags)
+			font, _, flags = slot.hotkey:GetFont()
+			slot.hotkey:SetFont(font, math.max(8, math.floor(size * 0.3)), flags)
 			position = position + 1
 			longest = math.max(longest, position)
 		end
@@ -308,12 +320,25 @@ local function LayoutSlots(bar, size, gap)
 	return longest
 end
 
--- Size, gap, direction, slots, position and visibility. Out of combat only.
+-- A key clicks its slot while Snack Bar is loaded, before the game's own binding of that key.
+local function ApplyKeys()
+	ClearOverrideBindings(bindingOwner)
+	for _, slot in ipairs(slots) do
+		local key = slot.enabled and ns.db.keys[slot.kind]
+		if key then
+			SetOverrideBindingClick(bindingOwner, false, key, BUTTON_NAMES[slot.kind], "LeftButton")
+		end
+		slot.hotkey:SetText(key and GetBindingText(key, true) or "")
+	end
+end
+
+-- Size, gap, direction, slots, keys, position and visibility. Out of combat only.
 function ns.ApplySettings()
 	if InCombatLockdown() then
 		return
 	end
 	AssignSlots()
+	ApplyKeys()
 	local size, gap = ns.db.size, ns.db.gap
 	for _, bar in ipairs(bars) do
 		local longest = LayoutSlots(bar, size, gap)

@@ -14,6 +14,8 @@ local DEFAULTS = {
 	hover = false, -- bars are only visible while the mouse is near
 	locked = false, -- no lips, so bars cannot be dragged
 	healthstones = false, -- healthstones count as health potions
+	stealth = false, -- food and water also cast Stealth
+	keys = {}, -- slot kind -> key that clicks it, e.g. food = "SHIFT-F"
 	bars = {
 		main = { enabled = true, vertical = false, x = -42, y = -160, slots = { food = true, water = true } },
 		potion = { enabled = false, vertical = false, x = -42, y = -220, slots = { health = true, mana = true } },
@@ -168,12 +170,33 @@ function ns.Scan()
 	return lists, stoneReady
 end
 
+-- The ranks of Stealth, highest first. They share one cooldown, which starts when Stealth ends.
+local STEALTH = { 1787, 1786, 1785, 1784 }
+
+-- With the option on: the name of Stealth when it can be cast now, or nil and the time it is ready.
+local function GetStealth()
+	if not ns.db.stealth then
+		return nil
+	end
+	for _, spellID in ipairs(STEALTH) do
+		if C_SpellBook.IsSpellKnown(spellID) then
+			local cooldown = C_Spell.GetSpellCooldown(spellID)
+			if cooldown and cooldown.isActive and not issecretvalue(cooldown.duration) then
+				return nil, cooldown.startTime + cooldown.duration
+			end
+			return C_Spell.GetSpellName(spellID)
+		end
+	end
+	return nil
+end
+
 -- Refreshing ----------------------------------------------------------------
 
 local started = false
 local refreshQueued = false
 local refreshAfterCombat = false
-local wakeAt -- time of the pending scan for a healthstone that comes off cooldown
+local stealthApplied = false -- the name of Stealth that the food and water buttons cast, or false
+local wakeAt -- time of the pending scan for a healthstone or Stealth that comes off cooldown
 
 local function RefreshAt(time)
 	if wakeAt and wakeAt <= time then
@@ -198,9 +221,14 @@ function ns.Refresh()
 	else
 		refreshAfterCombat = false
 		local lists, stoneReady = ns.Scan()
-		ns.ApplyLists(lists)
+		local stealth, stealthReady = GetStealth()
+		stealthApplied = stealth or false
+		ns.ApplyLists(lists, stealth)
 		if stoneReady then
 			RefreshAt(stoneReady)
+		end
+		if stealthReady then
+			RefreshAt(stealthReady)
 		end
 	end
 	ns.UpdateDisplay()
@@ -275,6 +303,20 @@ function handlers.BAG_UPDATE_COOLDOWN()
 		ns.UpdateCooldowns()
 	end
 end
+
+-- Stealth was learned, ended (its cooldown starts) or is ready again: update the food and water buttons.
+local function CheckStealth()
+	if started and ns.db.stealth then
+		if InCombatLockdown() then
+			refreshAfterCombat = true
+		elseif (GetStealth() or false) ~= stealthApplied then
+			QueueRefresh()
+		end
+	end
+end
+
+handlers.SPELL_UPDATE_COOLDOWN = CheckStealth
+handlers.SPELLS_CHANGED = CheckStealth
 
 handlers.BAG_UPDATE_DELAYED = QueueRefresh
 handlers.PLAYER_ENTERING_WORLD = QueueRefresh

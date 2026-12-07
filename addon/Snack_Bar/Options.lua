@@ -5,8 +5,18 @@ local NUMBER = "^%s*(%-?%d+%.?%d*)%s*$"
 
 local options
 local updates = {} -- functions that copy the saved settings into the controls
+local listening -- the key button that waits for a key
+
+-- Keyboard input goes to the key button only while it waits; Blizzard's key binding window does the same.
+local function StopListening()
+	if listening then
+		listening:SetScript("OnKeyDown", nil)
+		listening = nil
+	end
+end
 
 local function Update()
+	StopListening()
 	for _, update in ipairs(updates) do
 		update()
 	end
@@ -110,6 +120,73 @@ local function CreateSlider(parent, label, y, key, low, high)
 	end
 end
 
+-- One key per slot: a key taken from another slot leaves it. nil clears the slot's key.
+local function SetKey(kind, key)
+	for other, bound in pairs(ns.db.keys) do
+		if bound == key then
+			ns.db.keys[other] = nil
+		end
+	end
+	ns.db.keys[kind] = key
+	Changed()
+end
+
+-- Click, then press a key or mouse button 3 to 5, with Shift, Ctrl or Alt if wanted. Escape or a
+-- second click cancels; a right-click clears the key.
+local function CreateKeyButton(parent, x, y, kind)
+	local button = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+	button:SetPoint("TOPLEFT", x + 28, y)
+	button:SetSize(100, 20)
+	-- A long key name ("SHIFT-Mouse Button 4") is cut short inside the box instead of running over the label.
+	button.Text:ClearAllPoints()
+	button.Text:SetPoint("LEFT", 6, 0)
+	button.Text:SetPoint("RIGHT", -6, 0)
+	button.Text:SetWordWrap(false)
+	button:RegisterForClicks("AnyUp")
+	button.label = CreateLabel(parent, "GameFontHighlight", "Key", x + 1, y - 3)
+
+	local function Bind(key)
+		SetKey(kind, CreateKeyChordStringUsingMetaKeyState(GetConvertedKeyOrButton(key)))
+	end
+	local function OnKeyDown(_, key)
+		if key == "ESCAPE" then
+			Update()
+		elseif not IsKeyPressIgnoredForBinding(key) then
+			Bind(key)
+		end
+	end
+	button:SetScript("OnClick", function(_, mouseButton)
+		local waiting = listening == button
+		if mouseButton == "RightButton" then
+			SetKey(kind, nil)
+		elseif mouseButton ~= "LeftButton" then
+			if waiting then
+				Bind(mouseButton)
+			end
+		else
+			Update()
+			if not waiting then
+				listening = button
+				button:SetScript("OnKeyDown", OnKeyDown)
+				button:SetText("Press a key")
+			end
+		end
+	end)
+	button:SetScript("OnEnter", function()
+		GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
+		GameTooltip:SetText("Click, then press a key.\nEscape cancels, right-click clears.", 1, 1, 1, 1, true)
+		GameTooltip:Show()
+	end)
+	button:SetScript("OnLeave", function()
+		GameTooltip:Hide()
+	end)
+	updates[#updates + 1] = function()
+		local key = ns.db.keys[kind]
+		button:SetText(key and GetBindingText(key) or "Not bound")
+	end
+	return button
+end
+
 local function SetControlEnabled(control, enabled)
 	control:SetEnabled(enabled)
 	control.label:SetAlpha(enabled and 1 or 0.4)
@@ -133,7 +210,7 @@ end
 local function CreateBarSection(parent, info, y)
 	local config = ns.db.bars[info.key]
 	local isPotion = info.key == "potion"
-	local show, attach, stones
+	local show, attach, stones, stealth
 
 	CreateLabel(parent, "GameFontNormalLarge", info.label, PADDING, y)
 	y = y - 26
@@ -157,20 +234,26 @@ local function CreateBarSection(parent, info, y)
 		y = y - 46
 	end
 
-	local checks = {}
+	local checks, keys = {}, {}
 	for index, kind in ipairs(info.kinds) do
-		checks[kind] = CreateCheckbox(parent, ns.KIND_LABELS[kind], PADDING + (index - 1) * COLUMN, y, function(checked)
+		local x = PADDING + (index - 1) * COLUMN
+		checks[kind] = CreateCheckbox(parent, ns.KIND_LABELS[kind], x, y, function(checked)
 			config.slots[kind] = checked
 		end)
+		keys[kind] = CreateKeyButton(parent, x, y - 28, kind)
 	end
-	y = y - 34
+	y = y - 54
 
 	if isPotion then
-		stones = CreateCheckbox(parent, "Healthstones as health potions", PADDING, y + 6, function(checked)
+		stones = CreateCheckbox(parent, "Healthstones as health potions", PADDING, y, function(checked)
 			ns.db.healthstones = checked
 		end)
-		y = y - 28
+	else
+		stealth = CreateCheckbox(parent, "Use stealth first", PADDING, y, function(checked)
+			ns.db.stealth = checked
+		end)
 	end
+	y = y - 32
 
 	local horizontal = CreateRadio(parent, "Horizontal", PADDING, y, function()
 		config.vertical = false
@@ -201,6 +284,7 @@ local function CreateBarSection(parent, info, y)
 		for kind, check in pairs(checks) do
 			check:SetChecked(config.slots[kind])
 			SetControlEnabled(check, config.enabled)
+			SetControlEnabled(keys[kind], config.enabled and config.slots[kind])
 		end
 		if isPotion then
 			show:SetChecked(config.enabled)
@@ -210,6 +294,9 @@ local function CreateBarSection(parent, info, y)
 			end
 			stones:SetChecked(ns.db.healthstones)
 			SetControlEnabled(stones, config.enabled and config.slots.health)
+		else
+			stealth:SetChecked(ns.db.stealth)
+			SetControlEnabled(stealth, config.slots.food or config.slots.water)
 		end
 	end
 	return y
@@ -257,6 +344,7 @@ local function CreateOptions()
 		ns.SetOptionsOpen(true)
 	end)
 	frame:SetScript("OnHide", function()
+		StopListening()
 		ns.SetOptionsOpen(false)
 	end)
 	return frame
