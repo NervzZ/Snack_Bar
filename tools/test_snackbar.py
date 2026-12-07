@@ -18,14 +18,15 @@ CLASS = {int(r["id"]): int(r["class"]) for r in ROWS}
 ITEMS = {int(r["id"]): (r["name"], int(r["level"]), int(r["price"])) for r in ROWS}
 
 MOCK = r"""
-W = { combat = false, level = 10, bags = {}, unloaded = {}, instance = "none", map = 0, timers = {}, printed = {}, frames = {}, cooldown = {}, requested = {}, now = 0 }
+W = { combat = false, level = 10, bags = {}, unloaded = {}, instance = "none", map = 0, timers = {}, printed = {}, frames = {}, cooldown = {}, requested = {}, now = 0,
+	bindings = {}, mods = {}, known = {}, spellcd = {}, spellName = "Stealth" }
 local function protect(self, what)
 	if W.combat and self.protected then error("PROTECTED in combat: " .. what, 3) end
 end
 local methods = {}
 for _, name in ipairs({ "SetMovable", "SetClampedToScreen", "RegisterForDrag", "EnableMouse", "RegisterForClicks", "SetHighlightTexture",
 	"SetPushedTexture", "SetAllPoints", "SetColorTexture", "SetTexCoord", "SetDrawEdge", "SetFrameStrata", "SetWidth", "SetFontObject",
-	"SetMaxLetters", "SetJustifyH", "SetCursorPosition" }) do
+	"SetMaxLetters", "SetJustifyH", "SetCursorPosition", "SetWordWrap" }) do
 	methods[name] = function() end
 end
 function methods:SetPoint(...) protect(self, "SetPoint"); self.point = { ... } end
@@ -109,6 +110,7 @@ function CreateFrame(kind, name, parent, template)
 		parent.protected = true
 	elseif template == "UICheckButtonTemplate" then f.Text = NewObject("FontString", f)
 	elseif template == "UIRadioButtonTemplate" then f.text = NewObject("FontString", f)
+	elseif template == "UIPanelButtonTemplate" then f.Text = NewObject("FontString", f)
 	elseif template == "BasicFrameTemplateWithInset" then f.TitleText = NewObject("FontString", f)
 	elseif template == "InputBoxTemplate" then f.autoFocus = true; f.scripts.OnEditFocusLost = function(self) self.highlightCleared = true end end
 	if name then _G[name] = f end
@@ -118,7 +120,46 @@ end
 UIParent = NewObject("Frame")
 UISpecialFrames, SlashCmdList, tinsert = {}, {}, table.insert
 GameTooltip = setmetatable({ SetOwner = function(s, o) s.owner = o end, IsOwned = function(s, o) return s.owner == o end,
-	SetItemByID = function(s, id) s.item = id end, Show = function() end, Hide = function(s) s.owner = nil end }, {})
+	SetItemByID = function(s, id) s.item = id end, SetText = function(s, t) s.text = t end, Show = function() end,
+	Hide = function(s) s.owner = nil end }, {})
+-- Key bindings: override bindings are protected in combat; the helpers follow Blizzard_SharedXML/BindingUtil.lua.
+function SetOverrideBindingClick(owner, priority, key, name, button)
+	if W.combat then error("PROTECTED in combat: SetOverrideBindingClick", 2) end
+	if type(priority) ~= "boolean" or type(key) ~= "string" then error("bad arguments", 2) end
+	W.bindings[key] = name .. ":" .. button
+end
+function ClearOverrideBindings(owner)
+	if W.combat then error("PROTECTED in combat: ClearOverrideBindings", 2) end
+	W.bindings = {}
+end
+function GetBindingText(key, abbreviate)
+	if not abbreviate then return key end
+	for long, short in pairs({ ["SHIFT%-"] = "s-", ["CTRL%-"] = "c-", ["ALT%-"] = "a-", ["BUTTON(%d+)"] = "M%1" }) do
+		key = key:gsub(long, short)
+	end
+	return key
+end
+local META = { LALT = 1, RALT = 1, LCTRL = 1, RCTRL = 1, LSHIFT = 1, RSHIFT = 1, LMETA = 1, RMETA = 1, ALT = 1, CTRL = 1, SHIFT = 1, META = 1 }
+local MOUSE = { LeftButton = "BUTTON1", RightButton = "BUTTON2", MiddleButton = "BUTTON3", Button4 = "BUTTON4", Button5 = "BUTTON5" }
+function IsKeyPressIgnoredForBinding(key) return META[key] ~= nil or key == "UNKNOWN" or key == "BUTTON1" or key == "BUTTON2" end
+function GetConvertedKeyOrButton(key) return MOUSE[key] or key end
+function CreateKeyChordStringUsingMetaKeyState(key)
+	local chord = {}
+	for _, mod in ipairs({ "ALT", "CTRL", "SHIFT" }) do
+		if W.mods[mod] then chord[#chord + 1] = mod end
+	end
+	if not META[key] then chord[#chord + 1] = key end
+	return table.concat(chord, "-")
+end
+C_SpellBook = { IsSpellKnown = function(id) return W.known[id] == true end }
+C_Spell = {
+	GetSpellCooldown = function(id)
+		local c = W.spellcd[id]
+		if c then return { startTime = c[1], duration = c[2], isEnabled = true, isActive = true } end
+		return { startTime = 0, duration = 0, isEnabled = true, isActive = false }
+	end,
+	GetSpellName = function(id) return W.spellName end,
+}
 MinimalSliderWithSteppersMixin = { Event = { OnValueChanged = "OnValueChanged" } }
 Enum = { ItemClass = { Consumable = 0 }, PowerType = { Mana = 0 } }
 NUM_TOTAL_EQUIPPED_BAG_SLOTS = 5
@@ -163,7 +204,7 @@ function Bags(...) W.bags = { ... }; Fire("BAG_UPDATE_DELAYED") end
 
 class Game:
     def __init__(self, saved=None, combat=False, **world):
-        self.lua = lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+        self.lua = lua = lua51.LuaRuntime(unpack_returned_tuples=True, max_memory=256 * 2**20)
         g = lua.globals()
         g.PyClass = lambda i: CLASS.get(i)
         g.PyItem = lambda i: ITEMS[i]
@@ -220,6 +261,25 @@ class Game:
     def fields(self):
         return [f for f in self.w.frames.values() if f.template == "InputBoxTemplate"]
 
+    @property
+    def keys(self):
+        """The key buttons of the options: food, water, health, mana."""
+        return [f for f in self.w.frames.values() if f.template == "UIPanelButtonTemplate"]
+
+    @property
+    def bindings(self):
+        return dict(self.w.bindings.items())
+
+    def mouse(self, button, which="LeftButton", *mods):
+        self.w.mods = self.lua.table_from({m: True for m in mods})
+        button.scripts.OnClick(button, which)
+        self.w.mods = self.lua.table()
+
+    def press(self, button, key, *mods):
+        self.w.mods = self.lua.table_from({m: True for m in mods})
+        button.scripts.OnKeyDown(button, key)
+        self.w.mods = self.lua.table()
+
     def type(self, field, text, key="OnEnterPressed"):
         field.focus, field.text_ = True, text
         field.scripts[key](field)
@@ -243,6 +303,7 @@ SPRING_WATER, MILK, PEACE_TEA = 159, 1179, 249865
 MINOR_HP, LESSER_HP, HP, MINOR_MP, MAJOR_REJUV, SUP_DRAUGHT = 118, 858, 929, 2455, 18253, 17349
 MANNA_BISCUIT, AB_RATION, HARVEST_BREAD, HEARTHSTONE, HEALTHSTONE = 19301, 20062, 19696, 6948, 5512
 MAJOR_HP, SUPERIOR_HP, MAJOR_STONE, GREATER_STONE, WHIPPER_ROOT, MANA_AGATE = 13446, 3928, 9421, 5510, 11951, 5514
+STEALTH_1, STEALTH_4 = 1784, 1787  # spell ids of Stealth rank 1 and 4
 
 tests = []
 
@@ -820,6 +881,135 @@ def saved_settings_survive():
     equal((g.settings.size, g.settings.gap, g.settings.attach, g.settings.hover, g.settings.locked), (64, 4, False, False, False))
     equal((g.db.main.slots.water, g.db.main.slots.food, g.db.potion.enabled, g.slot("food").w), (False, True, True, 64))
     assert g.slot("food").shown and not g.slot("water").shown
+
+
+@test
+def keys():
+    g = Game(saved="{ bars = { potion = { enabled = true } } }")
+    g.bags((BREAD, 5), (MILK, 5), (MINOR_HP, 1), (MINOR_MP, 1))
+    g.slash()
+    food, water, health, mana = g.keys
+    equal([k.text_ for k in g.keys], ["Not bound"] * 4)
+    g.mouse(food)
+    equal(food.text_, "Press a key")
+    assert food.scripts.OnKeyDown, "keys go to the button only while it waits"
+    g.press(food, "LSHIFT", "SHIFT")
+    equal((food.text_, g.settings["keys"].food), ("Press a key", None), "a modifier alone is no key")
+    g.press(food, "F", "SHIFT")
+    equal((g.settings["keys"].food, g.bindings, food.text_), ("SHIFT-F", {"SHIFT-F": "Snack_BarFood:LeftButton"}, "SHIFT-F"))
+    assert food.scripts.OnKeyDown is None, "done waiting"
+    equal(g.slot("food").hotkey.text_, "s-F", "shown on the slot")
+    g.mouse(water)
+    g.press(water, "F", "SHIFT")
+    equal((g.settings["keys"].food, g.settings["keys"].water, g.bindings), (None, "SHIFT-F", {"SHIFT-F": "Snack_BarWater:LeftButton"}),
+          "one key, one slot")
+    equal((food.text_, g.slot("food").hotkey.text_, g.slot("water").hotkey.text_), ("Not bound", "", "s-F"))
+    g.mouse(health)
+    g.press(health, "ESCAPE")
+    equal((health.text_, health.scripts.OnKeyDown, g.settings["keys"].health), ("Not bound", None, None), "Escape cancels")
+    g.mouse(health)
+    g.mouse(health)
+    equal((health.text_, health.scripts.OnKeyDown), ("Not bound", None), "a second click cancels")
+    g.mouse(health, "Button4")
+    equal(g.settings["keys"].health, None, "mouse buttons only while waiting")
+    g.mouse(health)
+    g.mouse(health, "Button4", "CTRL")
+    g.mouse(mana)
+    g.mouse(mana, "MiddleButton")
+    equal((g.bindings["CTRL-BUTTON4"], g.bindings["BUTTON3"]), ("Snack_BarHealth:LeftButton", "Snack_BarMana:LeftButton"))
+    equal(g.slot("mana").hotkey.text_, "M3")
+    g.mouse(food)
+    g.mouse(water)
+    assert food.scripts.OnKeyDown is None and water.scripts.OnKeyDown, "one button waits at a time"
+    equal(food.text_, "Not bound")
+    g.mouse(water, "RightButton")
+    equal((g.settings["keys"].water, water.scripts.OnKeyDown, "SHIFT-F" in g.bindings), (None, None, False), "right-click clears")
+    g.mouse(food)
+    g.click("Mana potions", checked=False)
+    assert food.scripts.OnKeyDown is None, "another control stops the wait"
+    equal((mana.enabledState, "BUTTON3" in g.bindings, g.settings["keys"].mana), (False, False, "BUTTON3"), "kept for later")
+    g.click("Mana potions", checked=True)
+    equal((mana.enabledState, g.bindings["BUTTON3"]), (True, "Snack_BarMana:LeftButton"))
+    g.click("Show potions", checked=False)
+    equal(([k.enabledState for k in g.keys], g.bindings), ([True, True, False, False], {}), "no potions, no potion keys")
+    g.click("Show potions", checked=True)
+    g.mouse(food)
+    g.slash()
+    assert food.scripts.OnKeyDown is None, "closing the window stops the wait"
+    g.slash()
+    g.mouse(food)
+    g.fire("PLAYER_REGEN_DISABLED")
+    g.w.combat = True
+    assert food.scripts.OnKeyDown is None, "combat stops the wait"
+    g.bags((BREAD, 5))
+    g.w.combat = False
+    g.fire("PLAYER_REGEN_ENABLED")
+    equal(len(g.bindings), 2, "the keys stay")
+
+
+@test
+def saved_keys():
+    g = Game(saved="{ keys = { food = 'G', mana = 'H' } }")
+    equal(g.bindings, {"G": "Snack_BarFood:LeftButton"}, "potions are off")
+    equal(g.slot("food").hotkey.text_, "G")
+    g = Game(saved="{ keys = { food = 'G' } }", combat=True)
+    equal(g.bindings, {}, "login in combat")
+    g.w.combat = False
+    g.fire("PLAYER_REGEN_ENABLED")
+    equal(g.bindings, {"G": "Snack_BarFood:LeftButton"}, "set when the fight ends")
+
+
+@test
+def stealth():
+    g = Game(saved="{ bars = { potion = { enabled = true } } }", level=20)
+    food, water, health = (g.slot(k) for k in ("food", "water", "health"))
+    g.w.known[STEALTH_1] = True
+    g.bags((BREAD, 5), (MILK, 5), (HP, 9))
+    equal(food.attr["*type1"], "item", "off by default")
+    g.slash()
+    g.click("Use stealth first", checked=True)
+    equal((food.attr["*type1"], food.attr["macrotext"]), ("macro", f"/use item:{BREAD}\n/cast !Stealth"), "eat, then Stealth")
+    equal(water.attr["macrotext"], f"/use item:{MILK}\n/cast !Stealth")
+    equal(health.attr["*type1"], "item", "not for potions")
+    g.w.now = 100
+    g.w.spellcd[STEALTH_1] = g.lua.table(98, 10)
+    g.fire("SPELL_UPDATE_COOLDOWN")
+    equal((food.attr["*type1"], g.w.delay), ("item", 8), "on cooldown: eat without it, look again when it is ready")
+    g.w.now = 108
+    g.w.spellcd[STEALTH_1] = None
+    g.fire("BAG_UPDATE_COOLDOWN")
+    equal(food.attr["*type1"], "macro", "ready again")
+    g.fire("PLAYER_REGEN_DISABLED")
+    g.w.combat = True
+    g.w.spellcd[STEALTH_1] = g.lua.table(108, 10)
+    g.fire("SPELL_UPDATE_COOLDOWN")
+    equal(food.attr["*type1"], "macro", "the button cannot change in combat")
+    g.w.now = 112
+    g.w.combat = False
+    g.fire("PLAYER_REGEN_ENABLED")
+    equal((food.attr["*type1"], g.w.delay), ("item", 6), "after a short fight")
+    g.w.now = 118
+    g.w.spellcd[STEALTH_1] = None
+    g.fire("SPELL_UPDATE_COOLDOWN")
+    equal(food.attr["*type1"], "macro")
+    g.w.known = g.lua.table()
+    g.fire("SPELLS_CHANGED")
+    equal(food.attr["*type1"], "item", "no Stealth known")
+    g.w.known[STEALTH_4], g.w.spellName = True, "Verstohlenheit"
+    g.fire("SPELLS_CHANGED")
+    equal(food.attr["macrotext"], f"/use item:{BREAD}\n/cast !Verstohlenheit", "highest rank, name in the client's language")
+    g.bags((HP, 9))
+    equal(food.attr["*type1"], None, "no Stealth without food")
+    g.slash()
+    stealth = list(g.control("Use stealth first"))[0]
+    g.click("Food", checked=False)
+    equal(stealth.enabledState, True)
+    g.click("Water", checked=False)
+    equal(stealth.enabledState, False, "needs food or water")
+    g.click("Food", checked=True)
+    g.click("Use stealth first", checked=False)
+    g.bags((BREAD, 5))
+    equal((food.attr["*type1"], g.settings.stealth), ("item", False), "off again")
 
 
 failed = 0

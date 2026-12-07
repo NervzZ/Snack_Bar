@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0
+
+- A key for each slot, set in the options and shown on the slot
+- Option "Use stealth first": a click on food or water also casts Stealth when it is ready, so you eat and drink in stealth
+
 ## 1.1.0
 
 - Option to count healthstones as health potions, ranked with them by how much they heal
