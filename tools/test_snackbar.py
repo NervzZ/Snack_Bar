@@ -79,6 +79,7 @@ function methods:GetFrameLevel() return 1 end
 function methods:SetFrameLevel() end
 function methods:SetTexture(t) self.texture = t end
 function methods:SetDesaturated(v) if type(v) ~= "boolean" then error("bool") end self.desaturated = v end
+function methods:SetVertexColor(r, g, b) self.color = { r, g, b } end
 function methods:SetAlpha(v) self.alpha = v end
 function methods:SetText(t)
 	if self.kind == "EditBox" and type(t) ~= "string" then error("SetText needs a string, got " .. type(t), 2) end
@@ -470,6 +471,27 @@ def combat_never_touches_secure_buttons():
     g.w.combat = False
     g.fire("PLAYER_REGEN_ENABLED")
     assert not g.slot("health").shown, "hidden after combat"
+
+
+@test
+def combat_greys_food_and_water():
+    g = Game(saved="{ bars = { potion = { enabled = true } } }", level=20)
+    g.bags((BREAD, 5), (MILK, 5), (HP, 1))
+    shades = lambda: [tuple(g.slot(k).icon.color.values()) for k in ("food", "water", "health")]
+    white, grey = (1, 1, 1), (0.4, 0.4, 0.4)
+    equal(shades(), [white] * 3, "out of combat")
+    g.fire("PLAYER_REGEN_DISABLED")
+    equal(shades(), [grey, grey, white], "as combat starts, like the action bars")
+    g.w.combat = False
+    g.fire("PLAYER_REGEN_ENABLED")
+    equal(shades(), [white] * 3, "after a fight without bag changes")
+    g.fire("PLAYER_REGEN_DISABLED")
+    g.w.combat = True
+    g.bags((BREAD, 4), (MILK, 5), (HP, 1))
+    equal(shades(), [grey, grey, white], "still grey after a bag update")
+    g.w.combat = False
+    g.fire("PLAYER_REGEN_ENABLED")
+    equal(shades(), [white] * 3, "after a fight with bag changes")
 
 
 @test

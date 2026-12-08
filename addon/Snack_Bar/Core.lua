@@ -271,17 +271,23 @@ function handlers.PLAYER_LOGIN()
 	end
 end
 
+-- ns.inCombat follows these events: InCombatLockdown() is still false while PLAYER_REGEN_DISABLED runs.
 function handlers.PLAYER_REGEN_ENABLED()
+	ns.inCombat = false
 	if not started then
 		Start()
 	elseif refreshAfterCombat then
 		ns.Refresh()
+	else
+		ns.UpdateDisplay()
 	end
 end
 
 function handlers.PLAYER_REGEN_DISABLED()
+	ns.inCombat = true
 	ns.StopMovingBars()
 	ns.CloseOptions()
+	ns.UpdateDisplay()
 end
 
 function handlers.PLAYER_LEVEL_UP(level)
