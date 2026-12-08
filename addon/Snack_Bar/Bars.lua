@@ -147,6 +147,9 @@ function ns.UpdateDisplay()
 		slot.itemID = entry and entry.itemID
 		slot.icon:SetTexture(C_Item.GetItemIconByID(slot.itemID or PLACEHOLDER_ITEMS[slot.kind]))
 		slot.icon:SetDesaturated(count == 0)
+		-- Food and water cannot be used in combat: grey like the action bars do.
+		local shade = ns.inCombat and not slot.isPotion and 0.4 or 1
+		slot.icon:SetVertexColor(shade, shade, shade)
 		slot.icon:SetAlpha(entry and 1 or 0.4)
 		slot.count:SetText(entry and count or "")
 		UpdateCooldown(slot)

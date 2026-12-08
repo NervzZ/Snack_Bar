@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- Food and water slots turn grey in combat, like food and water on the action bars
+
 ## 1.2.0
 
 - A key for each slot, set in the options and shown on the slot
